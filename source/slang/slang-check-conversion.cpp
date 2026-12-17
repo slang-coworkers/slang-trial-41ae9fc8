@@ -1610,10 +1610,24 @@ static bool _canModifierBeDroppedDuringCoercion(Val* modifier)
 /// Return whether `fromType` converts to `toType` by changing only matrix layouts.
 ///
 /// This holds for two matrix types with the same element type, row count and
-/// column count, whatever their layouts are, including the same layout.
+/// column count, whatever their layouts are, including the same layout. It also
+/// holds for two sized arrays of the same length whose element types convert this
+/// way, so that `row_major float4x4 m[2]` converts to `float4x4[2]`, and likewise
+/// for nested arrays. The conversion is applied to each element.
 ///
 static bool _isMatrixLayoutConversion(Type* toType, Type* fromType)
 {
+    if (auto toArrayType = as<ArrayExpressionType>(toType))
+    {
+        auto fromArrayType = as<ArrayExpressionType>(fromType);
+        if (!fromArrayType || toArrayType->isUnsized() || fromArrayType->isUnsized())
+            return false;
+        return fromArrayType->getElementCount()->equals(toArrayType->getElementCount()) &&
+               _isMatrixLayoutConversion(
+                   toArrayType->getElementType(),
+                   fromArrayType->getElementType());
+    }
+
     auto toMatrixType = as<MatrixExpressionType>(toType);
     auto fromMatrixType = as<MatrixExpressionType>(fromType);
     if (!toMatrixType || !fromMatrixType)
@@ -1933,6 +1947,32 @@ bool SemanticsVisitor::_coerce(
                     if (outCost)
                         *outCost = kConversionCost_SizedArrayToUnsizedArray;
                     return true;
+                }
+
+                // Converting each element needs the argument's length, so the argument
+                // converts to a sized array, which then passes as the unsized parameter.
+                if (toArrayType->isUnsized() && !fromArrayType->isUnsized() &&
+                    _isMatrixLayoutConversion(
+                        toArrayType->getElementType(),
+                        fromArrayType->getElementType()))
+                {
+                    auto sizedToType = getASTBuilder()->getArrayType(
+                        toArrayType->getElementType(),
+                        fromArrayType->getElementCount());
+                    if (_coerce(
+                            site,
+                            sizedToType,
+                            outToExpr,
+                            fromType,
+                            fromExpr,
+                            sink,
+                            outCost,
+                            nullptr))
+                    {
+                        if (outCost)
+                            *outCost += kConversionCost_SizedArrayToUnsizedArray;
+                        return true;
+                    }
                 }
             }
         }
@@ -2328,7 +2368,6 @@ bool SemanticsVisitor::_coerce(
         }
     }
 
-    // matrix types with different layouts are convertible
     if (_isMatrixLayoutConversion(toType, fromType))
     {
         if (outCost)
