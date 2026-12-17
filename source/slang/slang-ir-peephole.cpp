@@ -1531,6 +1531,38 @@ struct PeepholeContext : InstPassBase
                                 }
                             }
                         }
+                        // array -> array of the same length, casting each element. The front
+                        // end emits this for arrays whose matrix elements differ only in
+                        // layout. A nested array element becomes another `BuiltinCast`,
+                        // which the next iteration of this pass lowers in turn. A longer
+                        // array inside a function is left to `lowerArrayBuiltinCasts`,
+                        // which converts it in a loop instead of unrolling it.
+                        else if (auto toArr = as<IRArrayType>(toType))
+                        {
+                            const IRIntegerValue kMaxArrayLengthToUnroll = 16;
+                            auto fromCountLit = as<IRIntLit>(fromArr->getElementCount());
+                            auto toCountLit = as<IRIntLit>(toArr->getElementCount());
+                            if (fromCountLit && toCountLit &&
+                                fromCountLit->getValue() == toCountLit->getValue() &&
+                                (fromCountLit->getValue() <= kMaxArrayLengthToUnroll ||
+                                 !as<IRBlock>(inst->getParent())))
+                            {
+                                List<IRInst*> elems;
+                                auto count = (UInt)fromCountLit->getValue();
+                                elems.setCount((Index)count);
+                                for (UInt i = 0; i < count; ++i)
+                                {
+                                    elems[(Index)i] = builder.emitCast(
+                                        toArr->getElementType(),
+                                        builder.emitElementExtract(val, i));
+                                }
+                                auto newInst =
+                                    builder.emitMakeArray(toType, count, elems.getBuffer());
+                                inst->replaceUsesWith(newInst);
+                                maybeRemoveOldInst(inst);
+                                changed = true;
+                            }
+                        }
                     }
                 }
             }

@@ -85,6 +85,7 @@
 #include "slang-ir-lower-combined-texture-sampler.h"
 #include "slang-ir-lower-conditional-type.h"
 #include "slang-ir-lower-coopvec.h"
+#include "slang-ir-lower-copy-logical.h"
 #include "slang-ir-lower-cpu-resource-types.h"
 #include "slang-ir-lower-dynamic-dispatch-insts.h"
 #include "slang-ir-lower-dynamic-resource-heap.h"
@@ -652,6 +653,10 @@ void calcRequiredLoweringPassSet(
         break;
     case kIROp_LateRequireCapability:
         result.lateRequireCapability = true;
+        break;
+    case kIROp_BuiltinCast:
+        if (as<IRArrayType>(inst->getDataType()))
+            result.arrayBuiltinCast = true;
         break;
     case kIROp_MatrixType:
         // An `Unknown` layout needs the pass. So does `Unknown` passed as a generic argument,
@@ -1730,6 +1735,12 @@ Result linkAndOptimizeIR(
     // false-negative (any sum inst reaching here was seen by that scan).
     if (requiredLoweringPassSet.sumVectorMatrix)
         SLANG_PASS(lowerSumVectorMatrixInsts);
+
+    // The peephole pass unrolls a short array `BuiltinCast` (see `kIROp_BuiltinCast` in
+    // slang-ir-peephole.cpp). A longer one, or one whose length is a specialization
+    // constant, reaches this point and is converted in a loop.
+    if (requiredLoweringPassSet.arrayBuiltinCast)
+        SLANG_PASS(lowerArrayBuiltinCasts);
 
     if (!fastIRSimplificationOptions.minimalOptimization)
     {
