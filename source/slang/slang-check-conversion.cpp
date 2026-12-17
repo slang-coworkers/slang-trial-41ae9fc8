@@ -1607,6 +1607,22 @@ static bool _canModifierBeDroppedDuringCoercion(Val* modifier)
     }
 }
 
+/// Return whether `fromType` converts to `toType` by changing only matrix layouts.
+///
+/// This holds for two matrix types with the same element type, row count and
+/// column count, whatever their layouts are, including the same layout.
+///
+static bool _isMatrixLayoutConversion(Type* toType, Type* fromType)
+{
+    auto toMatrixType = as<MatrixExpressionType>(toType);
+    auto fromMatrixType = as<MatrixExpressionType>(fromType);
+    if (!toMatrixType || !fromMatrixType)
+        return false;
+    return fromMatrixType->getElementType()->equals(toMatrixType->getElementType()) &&
+           fromMatrixType->getRowCount()->equals(toMatrixType->getRowCount()) &&
+           fromMatrixType->getColumnCount()->equals(toMatrixType->getColumnCount());
+}
+
 static bool isSigned(Type* t)
 {
     auto basicType = as<BasicExpressionType>(t);
@@ -2313,29 +2329,21 @@ bool SemanticsVisitor::_coerce(
     }
 
     // matrix types with different layouts are convertible
-    if (auto fromMatrixType = as<MatrixExpressionType>(fromType))
+    if (_isMatrixLayoutConversion(toType, fromType))
     {
-        if (auto toMatrixType = as<MatrixExpressionType>(toType))
+        if (outCost)
         {
-            if (fromMatrixType->getElementType()->equals(toMatrixType->getElementType()) &&
-                fromMatrixType->getRowCount()->equals(toMatrixType->getRowCount()) &&
-                fromMatrixType->getColumnCount()->equals(toMatrixType->getColumnCount()))
-            {
-                if (outCost)
-                {
-                    *outCost = kConversionCost_MatrixLayout;
-                }
-                if (outToExpr)
-                {
-                    auto castExpr = getASTBuilder()->create<BuiltinCastExpr>();
-                    castExpr->type = toType;
-                    castExpr->loc = fromExpr->loc;
-                    castExpr->base = fromExpr;
-                    *outToExpr = castExpr;
-                }
-                return true;
-            }
+            *outCost = kConversionCost_MatrixLayout;
         }
+        if (outToExpr)
+        {
+            auto castExpr = getASTBuilder()->create<BuiltinCastExpr>();
+            castExpr->type = toType;
+            castExpr->loc = fromExpr->loc;
+            castExpr->base = fromExpr;
+            *outToExpr = castExpr;
+        }
+        return true;
     }
 
     // We allow a value of a `struct` type to be coerced to a function
