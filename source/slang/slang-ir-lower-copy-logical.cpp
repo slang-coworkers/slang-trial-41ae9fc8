@@ -30,6 +30,37 @@ struct LowerCopyLogicalContext
         }
     }
 
+    List<IRInst*> arrayCastInsts;
+    void findArrayBuiltinCastInsts(IRInst* inst)
+    {
+        if (inst->getOp() == kIROp_BuiltinCast && as<IRArrayType>(inst->getDataType()) &&
+            as<IRBlock>(inst->getParent()))
+        {
+            arrayCastInsts.add(inst);
+            return;
+        }
+        for (auto child : inst->getChildren())
+        {
+            findArrayBuiltinCastInsts(child);
+        }
+    }
+
+    void processArrayBuiltinCastInst(IRInst* castInst)
+    {
+        IRBuilder builder(castInst);
+        builder.setInsertBefore(castInst);
+
+        auto value = castInst->getOperand(0);
+        auto srcVar = builder.emitVar(value->getDataType());
+        builder.emitStore(srcVar, value);
+        auto destVar = builder.emitVar(castInst->getDataType());
+        // A `BuiltinCast` between two array types casts each element, which is the copy that
+        // `lowerCopyLogicalWithDestImpl` performs between variables of those types.
+        lowerCopyLogicalWithDestImpl(builder, destVar, srcVar);
+        castInst->replaceUsesWith(builder.emitLoad(destVar));
+        castInst->removeAndDeallocate();
+    }
+
     void processCopyLogicalInst(IRCopyLogical* copyLogicalInst)
     {
         IRBuilder builder(copyLogicalInst);
@@ -164,5 +195,15 @@ void lowerCopyLogical(IRModule* module)
 {
     LowerCopyLogicalContext context;
     context.processModule(module);
+}
+
+void lowerArrayBuiltinCasts(IRModule* module)
+{
+    LowerCopyLogicalContext context;
+    context.findArrayBuiltinCastInsts(module->getModuleInst());
+    for (auto castInst : context.arrayCastInsts)
+    {
+        context.processArrayBuiltinCastInst(castInst);
+    }
 }
 } // namespace Slang
